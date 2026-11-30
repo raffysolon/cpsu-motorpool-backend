@@ -521,6 +521,20 @@ class TripController extends Controller
         });
     }
 
+    private function notifyTripAction(Trip $trip, string $action, string $adminMessage, string $driverMessage): void
+    {
+        $adminIds = User::where('role', 'admin')->pluck('id');
+        foreach ($adminIds->push($trip->driver_id)->unique() as $userId) {
+            Notification::create([
+                'user_id' => $userId,
+                'trip_id' => $trip->id,
+                'message' => (int) $userId === (int) $trip->driver_id ? $driverMessage : $adminMessage,
+                'event_key' => "trip-action:{$trip->id}:{$action}:{$userId}",
+                'is_read' => false,
+            ]);
+        }
+    }
+
     public function start(Request $request, Trip $trip)
     {
         return DB::transaction(function () use ($request, $trip) {
@@ -581,14 +595,8 @@ class TripController extends Controller
                 default => "{$driverName} started the trip on time.",
             };
 
-            foreach (User::where('role', 'admin')->get() as $admin) {
-                Notification::create([
-                    'user_id' => $admin->id,
-                    'trip_id' => $trip->id,
-                    'message' => $adminMessage,
-                    'is_read' => false,
-                ]);
-            }
+            $this->notifyTripAction($trip, 'outbound-started', $adminMessage,
+                "Trip #{$trip->id} to {$trip->destination} started.");
 
             return response()->json([
                 'message' => $message,
@@ -618,6 +626,10 @@ class TripController extends Controller
             ]);
 
             TripActivity::record($trip, $request->user(), 'outbound_arrived', $movement->actual_arrival_at);
+            $driverName = $request->user()->name ?: 'Driver';
+            $this->notifyTripAction($trip, 'outbound-arrived',
+                "{$driverName} arrived at {$trip->destination} for trip #{$trip->id}.",
+                "Arrival at {$trip->destination} was recorded for trip #{$trip->id}.");
 
             return response()->json(['message' => 'Outbound trip ended', 'trip' => $trip->fresh()->load('movements')]);
         });
@@ -643,6 +655,10 @@ class TripController extends Controller
             ]);
 
             TripActivity::record($trip, $request->user(), 'return_started', $return->actual_departure_at, $return->late_minutes);
+            $driverName = $request->user()->name ?: 'Driver';
+            $this->notifyTripAction($trip, 'return-started',
+                "{$driverName} started the return leg for trip #{$trip->id}.",
+                "Your return trip started for trip #{$trip->id}.");
 
             return response()->json(['message' => 'Return trip started', 'trip' => $trip->fresh()->load('movements')]);
         });
@@ -668,6 +684,10 @@ class TripController extends Controller
             $trip->update(['status' => 'completed']);
 
             TripActivity::record($trip, $request->user(), 'completed', $return->actual_arrival_at);
+            $driverName = $request->user()->name ?: 'Driver';
+            $this->notifyTripAction($trip, 'completed',
+                "{$driverName} completed the return leg for trip #{$trip->id}.",
+                "Your trip was completed for trip #{$trip->id}.");
 
             return response()->json(['message' => 'Return trip ended', 'trip' => $trip->fresh()->load('movements')]);
         });

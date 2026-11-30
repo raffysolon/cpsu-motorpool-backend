@@ -70,9 +70,9 @@ class TripDepartureMonitorTest extends TestCase
         $this->assertStringContainsString('12 minute(s) late', $notification->message);
         $this->assertStringContainsString('Device 2', $notification->message);
         app(TripDepartureMonitor::class)->check();
-        $this->assertDatabaseCount('notifications', 1);
+        $this->assertDatabaseCount('notifications', 2);
         $this->postJson("/api/trips/{$trip->id}/start")->assertUnprocessable();
-        $this->assertDatabaseCount('notifications', 1);
+        $this->assertDatabaseCount('notifications', 2);
     }
 
     public function test_early_start_has_zero_lateness_and_no_overdue_notification(): void
@@ -84,7 +84,7 @@ class TripDepartureMonitorTest extends TestCase
             ->assertJsonPath('late_minutes', 0)->assertJsonPath('start_timing', 'early');
         Carbon::setTestNow(Carbon::parse('2026-11-18 10:00:00', 'Asia/Manila'));
         app(TripDepartureMonitor::class)->check();
-        $this->assertDatabaseCount('notifications', 1);
+        $this->assertDatabaseCount('notifications', 2);
     }
 
     public function test_live_gps_is_visible_without_a_scheduled_trip_and_reports_real_trip_context(): void
