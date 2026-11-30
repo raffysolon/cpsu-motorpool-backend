@@ -40,6 +40,17 @@ class TripActivityTest extends TestCase
         $this->travel(1)->hours();
         $this->postJson("$base/end-return")->assertOk();
 
+        foreach ([$driver, $admin] as $recipient) {
+            foreach (['outbound-started', 'outbound-arrived', 'return-started', 'completed'] as $action) {
+                $this->assertDatabaseHas('notifications', [
+                    'user_id' => $recipient->id,
+                    'trip_id' => $id,
+                    'event_key' => "trip-action:$id:$action:{$recipient->id}",
+                    'is_read' => false,
+                ]);
+            }
+        }
+
         $driver->update(['name' => 'Renamed Driver']);
         Sanctum::actingAs($admin);
         $response = $this->getJson("$base/activity")->assertOk()
