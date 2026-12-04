@@ -142,6 +142,10 @@ class TrackerAuthentication
             return $callerType === TrackerCallerType::TrustedGateway;
         }
 
+        if ($operation === 'gps-sync-session') {
+            return in_array($callerType, [TrackerCallerType::IndividualTracker, TrackerCallerType::TrustedGateway], true);
+        }
+
         if ($operation !== 'gps') {
             return false;
         }

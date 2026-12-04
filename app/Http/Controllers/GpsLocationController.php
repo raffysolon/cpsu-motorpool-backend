@@ -23,10 +23,21 @@ class GpsLocationController extends Controller
             'device_sequence' => 'nullable|required_if:upload_source,recovered_lte,recovered_lora|integer|min:1|max:9223372036854775807',
             'captured_at' => 'nullable|required_with:upload_source|date',
             'upload_source' => 'nullable|in:live_lte,recovered_lte,recovered_lora',
+            'session_id' => 'nullable|uuid',
+            'original_cellular_connectivity' => 'nullable|in:connected,disconnected,unknown',
+            'original_delivery' => 'nullable|in:live,deferred,unknown',
             'latitude' => 'required|numeric|between:-90,90',
             'longitude' => 'required|numeric|between:-180,180',
             'satellites' => 'nullable|integer|min:0|max:255',
         ]);
+
+        $expectedDelivery = match ($validated['upload_source'] ?? null) {
+            'live_lte' => 'live',
+            'recovered_lte', 'recovered_lora' => 'deferred',
+            default => null,
+        };
+        $delivery = $validated['original_delivery'] ?? null;
+        $incompatibleDelivery = $delivery !== null && $delivery !== 'unknown' && $delivery !== $expectedDelivery;
 
         // Match database coordinate precision before insertion.
         foreach (['latitude', 'longitude'] as $coordinate) {
@@ -84,6 +95,11 @@ class GpsLocationController extends Controller
             && $captured->lte(now('UTC'))
         );
 
+        if (isset($validated['session_id']) && (!isset($validated['device_sequence'], $validated['record_id'])
+            || $expectedDelivery !== 'deferred')) {
+            return response()->json(['message' => 'Session uploads require deferred GPS with a record ID and sequence.'], 422);
+        }
+        $recovery = app(\App\Services\GpsRecovery::class);
         $created = false;
         $conflict = false;
 
@@ -93,9 +109,18 @@ class GpsLocationController extends Controller
             $recordId,
             $captured,
             $fresh,
+            $recovery,
+            $request,
+            $incompatibleDelivery,
             &$created,
             &$conflict
         ) {
+            $session = isset($validated['session_id']) ? $recovery->lock($validated['session_id'], $device) : null;
+            $member = $session ? $recovery->member($session, $validated['device_sequence']) : null;
+            $packet = array_intersect_key($validated, array_flip([
+                'device_id', 'record_id', 'device_sequence', 'captured_at', 'latitude', 'longitude', 'satellites',
+                'upload_source', 'original_cellular_connectivity', 'original_delivery',
+            ]));
             $utcNow = now('UTC')->format('Y-m-d H:i:s');
 
             if ($recordId !== null) {
@@ -106,7 +131,7 @@ class GpsLocationController extends Controller
                     'record_id' => $recordId,
                     'device_sequence' => $validated['device_sequence'] ?? null,
                     'device_registry_id' => $device->id,
-                    'vehicle_id' => $device->vehicle_id,
+                    'vehicle_id' => $session ? $session->vehicle_id : $device->vehicle_id,
                     'latitude' => $validated['latitude'],
                     'longitude' => $validated['longitude'],
                     'satellites' => $validated['satellites'] ?? null,
@@ -115,6 +140,8 @@ class GpsLocationController extends Controller
                         : $utcNow,
                     'received_at' => $utcNow,
                     'upload_source' => $validated['upload_source'] ?? null,
+                    'original_cellular_connectivity' => $validated['original_cellular_connectivity'] ?? null,
+                    'original_delivery' => $validated['original_delivery'] ?? null,
                     'created_at' => $utcNow,
                     'updated_at' => $utcNow,
                 ]);
@@ -128,7 +155,9 @@ class GpsLocationController extends Controller
                 // indicates a conflicting unique key.
                 if ($location === null) {
                     $conflict = true;
-
+                    if ($session) {
+                        $recovery->record($session, $member, $recovery->method($request), null, $recordId, false, true, $packet);
+                    }
                     return null;
                 }
 
@@ -141,6 +170,12 @@ class GpsLocationController extends Controller
                     || round((float) $location->longitude, 7) !== $validated['longitude']
                     || $location->device_sequence !== ($validated['device_sequence'] ?? null)
                     || $location->satellites !== ($validated['satellites'] ?? null)
+                    || ($location->original_cellular_connectivity !== null
+                        && isset($validated['original_cellular_connectivity'])
+                        && $location->original_cellular_connectivity !== $validated['original_cellular_connectivity'])
+                    || ($location->original_delivery !== null
+                        && isset($validated['original_delivery'])
+                        && $location->original_delivery !== $validated['original_delivery'])
                     || (
                         $captured &&
                         Carbon::parse(
@@ -163,12 +198,16 @@ class GpsLocationController extends Controller
                         : $utcNow,
                     'received_at' => $utcNow,
                     'upload_source' => $validated['upload_source'] ?? null,
+                    'original_cellular_connectivity' => $validated['original_cellular_connectivity'] ?? null,
+                    'original_delivery' => $validated['original_delivery'] ?? null,
                     'created_at' => $utcNow,
                     'updated_at' => $utcNow,
                 ]);
 
                 $created = true;
             }
+
+            abort_if($created && $incompatibleDelivery, 422, 'Original delivery does not match upload source.');
 
             // Recovered records and duplicate uploads must not
             // incorrectly indicate current tracker connectivity.
@@ -186,6 +225,10 @@ class GpsLocationController extends Controller
                 ]);
             }
 
+            if ($session) {
+                $recovery->record($session, $member, $recovery->method($request),
+                    $location?->id, $recordId, !$conflict && !$created, $conflict, $packet);
+            }
             return $location;
         });
 
@@ -389,7 +432,7 @@ class GpsLocationController extends Controller
 
     public function recordedRoute(Trip $trip)
     {
-        abort_unless($trip->status === 'completed', 404);
+        abort_unless(in_array($trip->status, ['active', 'completed'], true), 404);
 
         if ($trip->vehicle_id === null) {
             return response()->json(['legs' => [], 'reason' => 'vehicle_missing']);
@@ -398,7 +441,8 @@ class GpsLocationController extends Controller
         $legs = [];
         foreach ($trip->movements as $movement) {
             $departure = $movement->actual_departure_at;
-            $arrival = $movement->actual_arrival_at;
+            $arrival = $movement->actual_arrival_at
+                ?? ($trip->status === 'active' && $movement->status === 'active' ? now() : null);
             if (!$departure || !$arrival || $arrival->lt($departure)) {
                 continue;
             }
@@ -408,16 +452,11 @@ class GpsLocationController extends Controller
                 ->whereBetween('recorded_at', [$departure->copy()->utc(), $arrival->copy()->utc()])
                 ->orderBy('recorded_at')
                 ->orderBy('id')
-                ->get(['latitude', 'longitude', 'recorded_at']);
+                ->get();
 
-            $legs[] = [
-                'movement_no' => $movement->movement_no,
-                'points' => $locations->map(fn (GpsLocation $location) => [
-                    'latitude' => $location->latitude,
-                    'longitude' => $location->longitude,
-                    'recorded_at' => $location->recorded_at->toISOString(),
-                ]),
-            ];
+            $legs[] = app(\App\Services\RecordedGpsRoute::class)->build(
+                $locations, (int) $trip->vehicle_id, (int) $movement->movement_no, "trip:{$trip->id}"
+            );
         }
 
         return response()->json([

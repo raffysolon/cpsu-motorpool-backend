@@ -23,6 +23,7 @@ class Device extends Model
 
     protected $hidden = [
         'tracker_key_hash',
+        'heartbeat_outage_id',
     ];
 
     protected $appends = [

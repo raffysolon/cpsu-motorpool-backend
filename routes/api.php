@@ -95,6 +95,11 @@ Route::middleware([TrackerAuthentication::class.':gps', 'throttle:120,1'])
 Route::middleware([TrackerAuthentication::class.':gateway-sync-status', 'throttle:120,1'])
     ->post('/gps/sync-status', [\App\Http\Controllers\GatewaySyncStatusController::class, 'store']);
 
+Route::middleware([TrackerAuthentication::class.':gps-sync-session', 'throttle:120,1'])->group(function () {
+    Route::post('/gps/sync-sessions', [\App\Http\Controllers\GpsSyncSessionController::class, 'open']);
+    Route::post('/gps/sync-sessions/{id}/events', [\App\Http\Controllers\GpsSyncSessionController::class, 'event'])->whereUuid('id');
+});
+
 // Test database connection and configuration
 Route::get('/test-db', function () {
     try {
@@ -184,6 +189,12 @@ Route::middleware(['auth:sanctum', 'role:admin', 'throttle:api'])->group(functio
     Route::put('/devices/{device_id}', [DeviceController::class, 'update']);
     Route::delete('/devices/{device_id}', [DeviceController::class, 'destroy']);
     // GPS Tracking (Admin Only)
+    Route::get('/gps/vehicles/{vehicle}/unknown-travels', [\App\Http\Controllers\UnknownTravelController::class, 'index'])->whereNumber('vehicle');
+    Route::get('/gps/sync-sessions', [\App\Http\Controllers\GpsSyncSessionController::class, 'index']);
+    Route::get('/gps/sync-sessions/{id}', [\App\Http\Controllers\GpsSyncSessionController::class, 'show'])->whereUuid('id');
+    Route::get('/gps/sync-sessions/{id}/records', [\App\Http\Controllers\GpsSyncSessionController::class, 'records'])->whereUuid('id');
+    Route::post('/gps/sync-sessions/{id}/events/{event}/reviews', [\App\Http\Controllers\GpsSyncSessionController::class, 'reviewConflict'])->whereUuid('id')->whereNumber('event');
+    Route::get('/gps/sync-sessions/{id}/events', [\App\Http\Controllers\GpsSyncSessionController::class, 'events'])->whereUuid('id');
     Route::get('/gps/sync-logs', [GpsLocationController::class, 'syncLogs']);
     Route::get('/trips/{trip}/eta', [GpsLocationController::class, 'tripEta'])->whereNumber('trip')->middleware('throttle:12,1');
     Route::get('/trips/{trip}/recorded-route', [GpsLocationController::class, 'recordedRoute'])->whereNumber('trip');
@@ -218,6 +229,7 @@ Route::get('/gps/vehicles/{vehicle_id}/history', [GpsLocationController::class, 
 Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::get('/saved-destinations', [\App\Http\Controllers\SavedDestinationController::class, 'index']);
     // My Assignment (Driver/Coordinator can view their own)
+    Route::get('/my-trips/{trip}/tracking', [\App\Http\Controllers\GpsSyncSessionController::class, 'driverTracking'])->whereNumber('trip');
     Route::get('/my-assignment', [MyAssignmentController::class, 'show']);
 
     // Notifications

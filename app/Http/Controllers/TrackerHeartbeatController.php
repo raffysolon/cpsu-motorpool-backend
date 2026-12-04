@@ -30,11 +30,16 @@ class TrackerHeartbeatController extends Controller
             $previous = $device->getRawOriginal('last_heartbeat_at');
             $ignored = $previous !== null && $sent->lte(Carbon::parse($previous, 'UTC'));
             if (!$ignored) {
+                $transitions = app(\App\Services\TrackerHeartbeatTransitions::class);
+                if ($device->availability_status === 'unreachable') {
+                    $transitions->observe($device);
+                }
                 $device->last_heartbeat_at = $sent->format('Y-m-d H:i:s');
                 $device->last_heartbeat_received_at = now('UTC')->format('Y-m-d H:i:s');
                 $device->last_seen = now();
                 $device->is_online = true;
                 $device->save();
+                $transitions->observe($device);
             }
 
             return response()->json([

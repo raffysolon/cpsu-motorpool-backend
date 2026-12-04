@@ -23,6 +23,8 @@ class GpsLocation extends Model
         'device_sequence',
         'received_at',
         'upload_source',
+        'original_cellular_connectivity',
+        'original_delivery',
     ];
 
     protected $casts = [
