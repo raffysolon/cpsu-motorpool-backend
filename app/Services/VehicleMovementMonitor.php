@@ -114,7 +114,14 @@ class VehicleMovementMonitor
                 }
             }
 
-            $trip = $this->relevantTrip((int) $device->vehicle_id);
+            if ((int) $device->vehicle_id !== (int) $location->vehicle_id) {
+                return false;
+            }
+            $trip = $this->relevantTrip((int) $device->vehicle_id, $recordedAt);
+            $episode = [];
+            $isMoving = false;
+            $isStationary = false;
+            $confirmed = false;
             $movingSince = $state->moving_since === null
                 ? null
                 : Carbon::parse($state->moving_since, 'UTC');
@@ -182,7 +189,8 @@ class VehicleMovementMonitor
                         $longitude
                     );
                     $speedKph = ($segmentDistance / $elapsedSeconds) * 3.6;
-                    $isMoving = $speedKph >= config('tracking.movement.minimum_speed_kph');
+                    $isMoving = $speedKph >= config('tracking.movement.minimum_speed_kph')
+                        && $speedKph <= config('tracking.movement.maximum_plausible_speed_kph');
 
                     if ($isMoving) {
                         if ($movingSince === null) {
@@ -200,6 +208,11 @@ class VehicleMovementMonitor
                         if ((int) $movementContextTripId !== (int) $currentTripId) {
                             $movementAlerted = false;
                             $movementContextTripId = $currentTripId;
+                            $movingSince = $recordedAt;
+                            $movementStartLocationId = $location->id;
+                            $movementStartLatitude = $latitude;
+                            $movementStartLongitude = $longitude;
+                            $movementDistance = 0;
                         }
 
                         $netDisplacement = GpsDistance::meters(
@@ -216,13 +229,7 @@ class VehicleMovementMonitor
                             $movementDistance >= config('tracking.movement.minimum_displacement_meters') &&
                             $netDisplacement >= config('tracking.movement.minimum_displacement_meters')
                         ) {
-                            $this->notifyMovement(
-                                $device,
-                                $trip,
-                                (int) $movementStartLocationId,
-                                $netDisplacement,
-                                $speedKph
-                            );
+                            $confirmed = true;
                             $movementAlerted = true;
                         }
 
@@ -230,6 +237,7 @@ class VehicleMovementMonitor
                         $stationaryStartLatitude = null;
                         $stationaryStartLongitude = null;
                     } else {
+                        $isStationary = $segmentDistance <= config('tracking.movement.stationary_radius_meters');
                         $movingSince = null;
                         $movementStartLocationId = null;
                         $movementStartLatitude = null;
@@ -287,9 +295,59 @@ class VehicleMovementMonitor
                 $returnReminderTripId = null;
             }
 
+            $classification = $trip?->status === 'active' ? null
+                : ($trip ? 'approved_pre_trip' : 'unauthorized');
+            $sameVehicle = (int) $state->episode_vehicle_id === (int) $device->vehicle_id;
+            $sameEpisode = $sameVehicle && $state->episode_classification === $classification
+                && (int) $state->episode_trip_id === (int) $trip?->id
+                && $state->episode_start_fix_id !== null;
+            if ($classification !== null && $confirmed && !$sameEpisode) {
+                $episode = [
+                    'episode_start_fix_id' => $movementStartLocationId,
+                    'episode_vehicle_id' => $device->vehicle_id,
+                    'episode_trip_id' => $trip?->id,
+                    'episode_classification' => $classification,
+                    'episode_started_at' => $movingSince->toDateTimeString(),
+                    'episode_detected_at' => $recordedAt->toDateTimeString(),
+                    'episode_last_at' => $recordedAt->toDateTimeString(),
+                ];
+                $this->notifyMovement($device, $trip, (int) $movementStartLocationId,
+                    $netDisplacement, $speedKph, $location);
+            } elseif (!$sameVehicle || $trip?->status === 'active') {
+                $episode['episode_start_fix_id'] = null;
+            } elseif ($sameEpisode && $isMoving) {
+                $episode['episode_last_at'] = $recordedAt->toDateTimeString();
+            }
+
+            if ($isStationary && $sameVehicle && $state->episode_start_fix_id !== null
+                && !array_key_exists('episode_start_fix_id', $episode)) {
+                $stillSince = $state->episode_still_since
+                    ? Carbon::parse($state->episode_still_since, 'UTC')
+                    : $previousAt;
+                $stillLat = $state->episode_still_latitude ?? $previousLatitude;
+                $stillLng = $state->episode_still_longitude ?? $previousLongitude;
+                if (GpsDistance::meters((float) $stillLat, (float) $stillLng, $latitude, $longitude)
+                    > config('tracking.movement.stationary_radius_meters')) {
+                    $stillSince = $recordedAt;
+                    $stillLat = $latitude;
+                    $stillLng = $longitude;
+                }
+                if ($stillSince->diffInSeconds($recordedAt) >= config('tracking.movement.sustained_seconds')) {
+                    $episode['episode_start_fix_id'] = null;
+                }
+                $episode['episode_still_since'] = $stillSince->toDateTimeString();
+                $episode['episode_still_latitude'] = $stillLat;
+                $episode['episode_still_longitude'] = $stillLng;
+            } else {
+                $episode['episode_still_since'] = null;
+                $episode['episode_still_latitude'] = null;
+                $episode['episode_still_longitude'] = null;
+            }
+
             DB::table('tracker_movement_states')
                 ->where('id', $state->id)
                 ->update([
+                    ...$episode,
                     'last_gps_location_id' => $location->id,
                     'last_recorded_at' => $recordedAt->format('Y-m-d H:i:s'),
                     'last_latitude' => $latitude,
@@ -315,18 +373,26 @@ class VehicleMovementMonitor
         });
     }
 
-    private function relevantTrip(int $vehicleId): ?Trip
+    private function relevantTrip(int $vehicleId, Carbon $recordedAt): ?Trip
     {
-        return Trip::with('movements')
-            ->where('vehicle_id', $vehicleId)
-            ->where('status', 'active')
-            ->latest('scheduled_departure')
-            ->first()
-            ?? Trip::with('movements')
-                ->where('vehicle_id', $vehicleId)
-                ->whereIn('status', ['approved', 'scheduled'])
-                ->orderBy('scheduled_departure')
-                ->first();
+        $local = $recordedAt->copy()->timezone(config('app.timezone'));
+        $trips = Trip::with('movements')->where('vehicle_id', $vehicleId);
+        $active = (clone $trips)->where('status', 'active')
+            ->whereHas('movements', fn ($query) => $query->where('movement_no', 1)
+                ->where('actual_departure_at', '<=', $local))
+            ->latest('scheduled_departure')->first();
+        if ($active) {
+            return $active;
+        }
+
+        return $trips->whereIn('status', ['approved', 'scheduled'])
+            ->whereBetween('scheduled_departure', [$local->copy()->startOfDay(), $local->copy()->addMinutes(10)])
+            ->where('created_at', '<=', $local)
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('trip_activities')
+                ->whereColumn('trip_activities.trip_id', 'trips.id')
+                ->whereIn('action', ['approved', 'admin_created'])
+                ->where('occurred_at', '>', $recordedAt))
+            ->orderBy('scheduled_departure')->first();
     }
 
     private function notifyMovement(
@@ -334,7 +400,8 @@ class VehicleMovementMonitor
         ?Trip $trip,
         int $incidentId,
         float $displacementMeters,
-        float $speedKph
+        float $speedKph,
+        GpsLocation $location
     ): void {
         $movement = $trip?->movements->firstWhere('movement_no', 1);
         $alreadyStarted = $trip?->status === 'active'
@@ -358,7 +425,11 @@ class VehicleMovementMonitor
         } else {
             $recipients = User::where('role', 'admin')->get();
             $type = 'unauthorized';
-            $message = "GPS confirms unassigned vehicle {$device->vehicle_plate} moved without an approved or active trip.";
+            $name = $device->vehicle?->name ?? 'Vehicle';
+            $message = "GPS confirms {$name} ({$device->vehicle_plate}, tracker {$device->device_id}) moved without an approved or active trip.";
+            $message .= sprintf(' Detected %s near %.6f, %.6f.',
+                $location->recorded_at->copy()->timezone('Asia/Manila')->format('Y-m-d H:i:s').' PHT',
+                $location->latitude, $location->longitude);
             $priority = 'high';
             $tripId = null;
         }

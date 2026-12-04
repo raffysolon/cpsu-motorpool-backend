@@ -459,4 +459,26 @@ class TrackerHeartbeatTest extends TestCase
                 ->format('Y-m-d\TH:i:sP'),
         ])->assertOk();
     }
+    public function test_corrupted_future_heartbeat_is_unreachable_and_accepts_valid_replacement(): void
+    {
+        config([
+            'services.tracker_legacy.api_key' => 'phase-test',
+            'tracking.legacy_auth_enabled' => true,
+            'tracking.legacy_device_id' => 'FUTURE-1',
+        ]);
+        $vehicle = \App\Models\Vehicle::create(['name' => 'Test bus', 'plate_no' => 'HB-FUTURE', 'status' => 'active']);
+        $device = Device::create(['device_id' => 'FUTURE-1', 'vehicle_id' => $vehicle->id, 'vehicle_plate' => 'HB-FUTURE']);
+        $device->forceFill([
+            'last_heartbeat_at' => now('UTC')->addHours(8)->toDateTimeString(),
+            'last_heartbeat_received_at' => now('UTC')->addHours(8)->toDateTimeString(),
+            'is_online' => true,
+        ])->save();
+        $this->assertSame('unreachable', $device->availability_status);
+        $sent = now('UTC')->format('Y-m-d\TH:i:s\Z');
+        $this->postJson('/api/devices/heartbeat', ['device_id' => 'FUTURE-1', 'sent_at' => $sent],
+            ['X-Gateway-Key' => 'phase-test'])
+            ->assertOk()->assertJsonPath('ignored', false)->assertJsonPath('availability_status', 'online')
+            ->assertJsonPath('last_heartbeat_at', now('UTC')->startOfSecond()->toISOString());
+        $this->assertMatchesRegularExpression('/T.*Z$/', $device->fresh()->toArray()['last_heartbeat_received_at']);
+    }
 }

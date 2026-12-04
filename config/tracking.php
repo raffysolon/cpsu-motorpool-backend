@@ -9,6 +9,7 @@ return [
     'offline_after_seconds' => 300,
     'departure_warning_before_minutes' => (int) env('TRACKER_DEPARTURE_WARNING_BEFORE_MINUTES', 10),
     'movement' => [
+        'maximum_plausible_speed_kph' => (float) env('TRACKER_MOVEMENT_MAX_PLAUSIBLE_SPEED_KPH', 160),
         'minimum_speed_kph' => (float) env('TRACKER_MOVEMENT_MIN_SPEED_KPH', 5),
         'minimum_displacement_meters' => (float) env('TRACKER_MOVEMENT_MIN_DISPLACEMENT_METERS', 50),
         'sustained_seconds' => (int) env('TRACKER_MOVEMENT_SUSTAINED_SECONDS', 30),

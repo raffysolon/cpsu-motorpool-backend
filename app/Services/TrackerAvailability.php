@@ -10,14 +10,11 @@ class TrackerAvailability
         ?string $senderTimestamp,
         ?string $receivedTimestamp = null
     ): string {
-        if ($senderTimestamp === null || $senderTimestamp === '') {
+        $senderAt = $this->parseSender($senderTimestamp, $receivedTimestamp);
+        $receivedAt = $receivedTimestamp === null ? $senderAt : $this->parseUtc($receivedTimestamp);
+        if (!$senderAt || !$receivedAt || ($receivedTimestamp !== null && $receivedAt->gt(now('UTC')))) {
             return 'unreachable';
         }
-
-        $senderAt = Carbon::parse($senderTimestamp, 'UTC');
-        $receivedAt = $receivedTimestamp === null || $receivedTimestamp === ''
-            ? $senderAt
-            : Carbon::parse($receivedTimestamp, 'UTC');
         $freshnessAt = $senderAt->lessThan($receivedAt)
             ? $senderAt
             : $receivedAt;
@@ -36,4 +33,26 @@ class TrackerAvailability
 
         return 'unreachable';
     }
+    public function parseUtc(?string $timestamp): ?Carbon
+    {
+        if ($timestamp === null || !preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/D', $timestamp)) {
+            return null;
+        }
+        try {
+            return Carbon::parse($timestamp, 'UTC')->utc();
+        } catch (\InvalidArgumentException) {
+            return null;
+        }
+    }
+
+    public function parseSender(?string $sent, ?string $received): ?Carbon
+    {
+        $sender = $this->parseUtc($sent);
+        $receipt = $this->parseUtc($received);
+        $now = now('UTC');
+        $reference = $receipt && $receipt->lt($now) ? $receipt : $now;
+        return $sender && $sender->lte($reference->copy()->addSeconds(config('tracking.heartbeat_future_tolerance_seconds')))
+            ? $sender : null;
+    }
+
 }

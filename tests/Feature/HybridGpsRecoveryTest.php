@@ -65,7 +65,7 @@ class HybridGpsRecoveryTest extends TestCase
         $this->getJson("$path/$id")->assertOk()->assertJsonPath('acknowledged', 2)
             ->assertJsonPath('pending', 0)->assertJsonPath('duplicates', 1)->assertJsonPath('status', 'completed');
         $this->getJson("$path/$id/records")->assertOk()->assertJsonPath('data.0.original_cellular_connectivity', 'connected');
-        $this->getJson("$path/$id/events")->assertOk()->assertJsonCount(4, 'data');
+        $this->getJson("$path/$id/events")->assertOk()->assertJsonCount(4, 'data')->assertJsonPath('data.0.server_verified', true);
     }
 
     public function test_active_and_completed_trip_routes_and_historical_movement_use_capture_time(): void

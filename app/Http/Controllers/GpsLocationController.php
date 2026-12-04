@@ -300,9 +300,20 @@ class GpsLocationController extends Controller
             ];
         }
 
-        return response()->json(
-            array_merge($location->toArray(), ['trip' => $context])
-        );
+        $monitor = app(\App\Services\CurrentVehicleMovement::class);
+        $episode = $monitor->find($vehicle_id);
+        $movementStatus = $trip?->status === 'active' ? 'active' : ($episode?->episode_classification
+            ?? ($trip ? 'scheduled' : 'idle'));
+        return response()->json(array_merge($location->toArray(), [
+            'trip' => $context,
+            'movement_status' => $movementStatus,
+            'movement' => $episode && $movementStatus !== 'active' ? $monitor->payload($episode) : null,
+        ]));
+    }
+
+    public function movementRoute(int $vehicle_id, int $episode)
+    {
+        return response()->json(app(\App\Services\CurrentVehicleMovement::class)->route($vehicle_id, $episode));
     }
 
     public function syncLogs(Request $request)

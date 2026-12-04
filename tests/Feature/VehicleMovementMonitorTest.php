@@ -19,6 +19,7 @@ class VehicleMovementMonitorTest extends TestCase
 
     private function fleet(?string $tripStatus = null): array
     {
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-04 10:00:00', 'Asia/Manila'));
         $admin = User::factory()->create(['role' => 'admin']);
         $driver = User::factory()->create(['role' => 'driver']);
         $vehicle = Vehicle::create([
@@ -39,9 +40,17 @@ class VehicleMovementMonitorTest extends TestCase
                 'origin' => 'Campus',
                 'destination' => 'Test destination',
                 'purpose' => 'Movement test',
-                'scheduled_departure' => now()->addHour(),
+                'scheduled_departure' => now()->addMinutes(5),
                 'status' => $tripStatus,
             ]);
+            $trip->forceFill(['created_at' => now()->subMinutes(30)])->save();
+            if ($tripStatus === 'active') {
+                $trip->movements()->create([
+                    'movement_no' => 1, 'origin' => 'Campus', 'destination' => 'Test destination',
+                    'scheduled_departure' => now()->subMinutes(5),
+                    'actual_departure_at' => now()->subMinutes(2), 'status' => 'active',
+                ]);
+            }
         }
 
         return [$admin, $driver, $vehicle, $device, $trip];
@@ -142,7 +151,10 @@ class VehicleMovementMonitorTest extends TestCase
         );
         $monitor->observe($stationary);
 
-        $this->travel(75)->seconds();
+        $this->travel(15)->seconds();
+        $monitor->observe($this->recordFix($device, $vehicle, now('UTC'),
+            122.9511 + (3 * 0.00023), 'MOVE-TRACKER-STILL-CONFIRMED'));
+        $this->travel(60)->seconds();
         $baseline = $this->recordFix(
             $device,
             $vehicle,
@@ -172,6 +184,50 @@ class VehicleMovementMonitorTest extends TestCase
             2,
             Notification::query()->distinct()->count('event_key')
         );
+    }
+
+    public function test_movement_route_survives_loss_of_evidence_and_keeps_original_delivery_colors(): void
+    {
+        [$admin, , $vehicle, $device] = $this->fleet();
+        $this->movingFixes($device, $vehicle);
+        $monitor = app(VehicleMovementMonitor::class);
+        foreach (GpsLocation::orderBy('id')->get() as $point) {
+            $monitor->observe($point);
+        }
+
+        \Laravel\Sanctum\Sanctum::actingAs($admin);
+        $latest = "/api/gps/vehicles/{$vehicle->id}/latest";
+        $result = $this->getJson($latest)->assertOk()
+            ->assertJsonPath('movement_status', 'unauthorized')->assertJsonPath('movement.fresh', true);
+        $episode = $result->json('movement.id');
+        $pending = $this->recordFix($device, $vehicle, now('UTC')->subSeconds(22), 122.9514, 'MOVE-TRACKER-RECOVERED');
+        $pending->forceFill(['upload_source' => 'recovered_lora'])->save();
+        $this->assertFalse($monitor->observe($pending));
+        $this->travel(90)->seconds();
+        $this->getJson($latest)->assertJsonPath('movement.fresh', false)->assertJsonPath('movement.id', $episode);
+        $this->getJson("/api/gps/vehicles/{$vehicle->id}/movement/$episode/route")
+            ->assertOk()->assertJsonPath('legs.0.segments.0.color', '#16A34A')
+            ->assertJsonPath('legs.0.segments.1.color', '#C0C0C0');
+        $this->assertDatabaseCount('notifications', 1);
+
+        foreach ([0, 15, 15] as $step => $delay) {
+            $this->travel($delay)->seconds();
+            $monitor->observe($this->recordFix($device, $vehicle, now('UTC'), 122.95179, "MOVE-STOP-$step"));
+        }
+        $this->getJson($latest)->assertJsonPath('movement_status', 'idle')->assertJsonPath('movement', null);
+        $this->assertDatabaseCount('notifications', 1);
+    }
+
+    public function test_small_stationary_drift_does_not_create_current_movement(): void
+    {
+        [, , $vehicle, $device] = $this->fleet();
+        $monitor = app(VehicleMovementMonitor::class);
+        for ($i = 0; $i < 6; $i++) {
+            $monitor->observe($this->recordFix($device, $vehicle, now('UTC'), 122.95 + ($i % 2) * 0.00001, "DRIFT-$i"));
+            $this->travel(15)->seconds();
+        }
+        $this->assertNull(app(\App\Services\CurrentVehicleMovement::class)->find($vehicle->id));
+        $this->assertDatabaseCount('notifications', 0);
     }
 
     public function test_sustained_movement_without_a_trip_is_high_priority_for_admin_only(): void

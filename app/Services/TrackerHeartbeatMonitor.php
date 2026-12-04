@@ -12,7 +12,9 @@ class TrackerHeartbeatMonitor
         Device::whereNotNull('last_heartbeat_at')->whereNull('heartbeat_outage_id')
             ->where(function ($query) {
                 $cutoff = now('UTC')->subSeconds(config('tracking.unreachable_threshold_seconds'));
-                $query->where('last_heartbeat_at', '<=', $cutoff)->orWhere('last_heartbeat_received_at', '<=', $cutoff);
+                $query->where('last_heartbeat_at', '<=', $cutoff)->orWhere('last_heartbeat_received_at', '<=', $cutoff)
+                    ->orWhere('last_heartbeat_at', '>', now('UTC'))
+                    ->orWhere('last_heartbeat_received_at', '>', now('UTC'));
             })
             ->select('id')->chunkById(100, function ($devices) {
                 foreach ($devices as $candidate) {

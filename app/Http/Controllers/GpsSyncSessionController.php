@@ -242,6 +242,7 @@ class GpsSyncSessionController extends Controller
                     $review->reviewed_at = $this->iso($review->reviewed_at);
                     return $review;
                 });
+                $event->server_verified = in_array($event->server_verified, [true, 1, '1'], true);
                 $event->details = json_decode($event->details, true);
                 $event->occurred_at = $this->iso($event->occurred_at);
                 $event->received_at = $this->iso($event->received_at);
@@ -309,7 +310,8 @@ class GpsSyncSessionController extends Controller
                 return [
                     'device_id' => $device->device_id,
                     'availability_status' => $device->availability_status,
-                    'last_heartbeat_at' => $this->iso($device->getRawOriginal('last_heartbeat_at')),
+                    'last_heartbeat_at' => $device->last_heartbeat_at,
+                    'last_heartbeat_received_at' => $device->last_heartbeat_received_at,
                     'gateway_report' => $report ? [
                         'state' => $report->state,
                         'pending_count' => $report->pending_count,

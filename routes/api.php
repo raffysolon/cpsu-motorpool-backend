@@ -189,6 +189,8 @@ Route::middleware(['auth:sanctum', 'role:admin', 'throttle:api'])->group(functio
     Route::put('/devices/{device_id}', [DeviceController::class, 'update']);
     Route::delete('/devices/{device_id}', [DeviceController::class, 'destroy']);
     // GPS Tracking (Admin Only)
+    Route::get('/gps/vehicles/{vehicle_id}/movement/{episode}/route', [GpsLocationController::class, 'movementRoute'])
+        ->whereNumber('vehicle_id')->whereNumber('episode');
     Route::get('/gps/vehicles/{vehicle}/unknown-travels', [\App\Http\Controllers\UnknownTravelController::class, 'index'])->whereNumber('vehicle');
     Route::get('/gps/sync-sessions', [\App\Http\Controllers\GpsSyncSessionController::class, 'index']);
     Route::get('/gps/sync-sessions/{id}', [\App\Http\Controllers\GpsSyncSessionController::class, 'show'])->whereUuid('id');

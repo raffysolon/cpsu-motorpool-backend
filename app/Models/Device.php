@@ -36,6 +36,16 @@ class Device extends Model
         'is_online' => 'boolean',
     ];
 
+    public function getLastHeartbeatAtAttribute(?string $value): ?string
+    {
+        return app(TrackerAvailability::class)->parseUtc($value)?->toISOString();
+    }
+
+    public function getLastHeartbeatReceivedAtAttribute(?string $value): ?string
+    {
+        return app(TrackerAvailability::class)->parseUtc($value)?->toISOString();
+    }
+
     public function vehicle()
     {
         return $this->belongsTo(Vehicle::class);
