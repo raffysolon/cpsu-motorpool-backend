@@ -9,11 +9,14 @@ class NotificationController extends Controller
 {
     public function index(Request $request)
     {
-        if ($request->user()->role === 'admin') {
+        $user = $request->user();
+        if ($user->role === 'admin') {
             app(\App\Services\TripDepartureMonitor::class)->check();
+        } elseif ($user->role === 'driver') {
+            app(\App\Services\TripDepartureMonitor::class)->check((int) $user->id);
         }
         $notifications = Notification::with('trip')
-            ->where('user_id', $request->user()->id)
+            ->where('user_id', $user->id)
             ->whereNull('dismissed_at')
             ->latest()
             ->get();
@@ -36,10 +39,13 @@ class NotificationController extends Controller
 
     public function unreadCount(Request $request)
     {
-        if ($request->user()->role === 'admin') {
+        $user = $request->user();
+        if ($user->role === 'admin') {
             app(\App\Services\TripDepartureMonitor::class)->check();
+        } elseif ($user->role === 'driver') {
+            app(\App\Services\TripDepartureMonitor::class)->check((int) $user->id);
         }
-        $count = Notification::where('user_id', $request->user()->id)
+        $count = Notification::where('user_id', $user->id)
             ->whereNull('dismissed_at')
             ->where('is_read', false)
             ->count();

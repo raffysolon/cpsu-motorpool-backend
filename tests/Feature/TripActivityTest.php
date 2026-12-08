@@ -18,6 +18,11 @@ class TripActivityTest extends TestCase
         $this->travelTo(Carbon::parse('2026-11-28 08:00:00'));
         $driver = User::factory()->create(['role' => 'driver', 'name' => 'Driver Santos']);
         $admin = User::factory()->create(['role' => 'admin', 'name' => 'Admin Reyes']);
+        $vehicle = \App\Models\Vehicle::create(['name' => 'Campus van', 'plate_no' => 'CAMPUS-01', 'status' => 'active']);
+        \App\Models\CoordinatorAssignment::create([
+            'campus_name' => 'Campus', 'coordinator_name' => 'Coordinator', 'driver_id' => $driver->id,
+            'vehicle_id' => $vehicle->id,
+        ]);
         Sanctum::actingAs($driver);
         $id = $this->postJson('/api/trips', [
             'origin' => 'Campus A', 'destination' => 'Campus B', 'purpose' => 'Training',

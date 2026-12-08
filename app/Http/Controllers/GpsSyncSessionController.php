@@ -287,7 +287,7 @@ class GpsSyncSessionController extends Controller
     {
         $user = $request->user();
         abort_unless($user->role === 'driver' && (int) $trip->driver_id === (int) $user->id, 403);
-        abort_unless($trip->vehicle_id && in_array($trip->status, ['approved', 'scheduled', 'active'], true), 404);
+        abort_unless($trip->vehicle_id && in_array($trip->status, ['approved', 'scheduled', 'active', 'completed'], true), 404);
 
         $devices = Device::where('vehicle_id', $trip->vehicle_id)->get();
         $gps = \App\Models\GpsLocation::where('vehicle_id', $trip->vehicle_id)

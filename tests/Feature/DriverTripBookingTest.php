@@ -16,6 +16,11 @@ class DriverTripBookingTest extends TestCase
     {
         $driver = User::factory()->create(['role' => 'driver']);
         $admin = User::factory()->create(['role' => 'admin']);
+        $vehicle = \App\Models\Vehicle::create(['name' => 'Campus van', 'plate_no' => 'CAMPUS-01', 'status' => 'active']);
+        \App\Models\CoordinatorAssignment::create([
+            'campus_name' => 'Campus', 'coordinator_name' => 'Coordinator', 'driver_id' => $driver->id,
+            'vehicle_id' => $vehicle->id,
+        ]);
         $details = ['origin' => 'Office', 'destination' => 'Campus', 'purpose' => 'Training'];
         $nextDay = $details + [
             'scheduled_departure' => '2026-11-29 08:00:00',

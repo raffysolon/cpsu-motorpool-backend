@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Trip;
 use App\Models\TripActivity;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class TripActivityController extends Controller
 {
@@ -59,7 +60,18 @@ class TripActivityController extends Controller
             ($a['occurred_at'] <=> $b['occurred_at']) ?: ($order[$a['action']] <=> $order[$b['action']])
         )->values();
 
+        $offlineReceipts = DB::table('driver_action_receipts')->where('trip_id', $trip->id)
+            ->orderBy('sequence')->get()->map(fn ($receipt) => [
+                'action_id' => $receipt->action_id,
+                'driver_id' => (int) $receipt->driver_id,
+                'vehicle_id' => (int) $receipt->vehicle_id,
+                'sequence' => (int) $receipt->sequence,
+                'occurred_at' => Carbon::parse($receipt->occurred_at, 'UTC')->toISOString(),
+                'received_at' => Carbon::parse($receipt->received_at, 'UTC')->toISOString(),
+            ]);
+
         return response()->json([
+            'offline_action_receipts' => $offlineReceipts,
             'events' => $timeline,
             'decision_time_missing' => $source === 'driver'
                 && $trip->status !== 'pending'

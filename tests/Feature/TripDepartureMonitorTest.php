@@ -172,10 +172,11 @@ class TripDepartureMonitorTest extends TestCase
         $monitor->check();
         $monitor->check();
 
-        $this->assertDatabaseCount('notifications', 2);
+        $this->assertDatabaseCount('notifications', 3);
+        $this->assertSame(1, Notification::where('event_key', 'like', 'departure-upcoming:%')->count());
         $this->assertEqualsCanonicalizing(
             [$admin->id, $driver->id],
-            Notification::pluck('user_id')->all()
+            Notification::where('event_key', 'like', 'tracker-departure-unreachable:%')->pluck('user_id')->all()
         );
         $this->assertTrue(
             Notification::where('message', 'like', '%no recent heartbeat%')->exists()
@@ -194,7 +195,8 @@ class TripDepartureMonitorTest extends TestCase
 
         app(TripDepartureMonitor::class)->check();
 
-        $this->assertDatabaseCount('notifications', 0);
+        $this->assertDatabaseCount('notifications', 1);
+        $this->assertSame(0, Notification::where('event_key', 'like', 'tracker-departure-unreachable:%')->count());
     }
 
     public function test_sync_logs_require_an_authenticated_admin(): void

@@ -7,6 +7,7 @@ return [
     'online_threshold_seconds' => (int) env('TRACKER_ONLINE_THRESHOLD_SECONDS', 60),
     'unreachable_threshold_seconds' => (int) env('TRACKER_UNREACHABLE_THRESHOLD_SECONDS', 120),
     'offline_after_seconds' => 300,
+    'pretrip_grace_after_minutes' => (int) env('TRACKER_PRETRIP_GRACE_AFTER_MINUTES', 180),
     'departure_warning_before_minutes' => (int) env('TRACKER_DEPARTURE_WARNING_BEFORE_MINUTES', 10),
     'movement' => [
         'maximum_plausible_speed_kph' => (float) env('TRACKER_MOVEMENT_MAX_PLAUSIBLE_SPEED_KPH', 160),

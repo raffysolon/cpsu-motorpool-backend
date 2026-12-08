@@ -385,9 +385,13 @@ class VehicleMovementMonitor
             return $active;
         }
 
-        return $trips->whereIn('status', ['approved', 'scheduled'])
-            ->whereBetween('scheduled_departure', [$local->copy()->startOfDay(), $local->copy()->addMinutes(10)])
-            ->where('created_at', '<=', $local)
+        $scheduled = $trips->whereIn('status', ['approved', 'scheduled'])
+            ->whereBetween('scheduled_departure', [$local->copy()->subMinutes(config('tracking.pretrip_grace_after_minutes'))->max($local->copy()->startOfDay()), $local->copy()->addMinutes(10)]);
+        $nearDeparture = (clone $scheduled)->where('scheduled_departure', '>', $local);
+        if ($nearDeparture->exists()) {
+            $scheduled = $nearDeparture;
+        }
+        return $scheduled->where('created_at', '<=', $local)
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('trip_activities')
                 ->whereColumn('trip_activities.trip_id', 'trips.id')
                 ->whereIn('action', ['approved', 'admin_created'])

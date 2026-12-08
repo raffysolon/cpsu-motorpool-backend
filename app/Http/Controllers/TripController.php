@@ -236,6 +236,7 @@ class TripController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
+            'vehicle_id' => 'nullable|integer|min:1',
             'origin' => 'required|string',
             'destination' => 'required|string',
             'purpose' => 'required|string',
@@ -253,16 +254,19 @@ class TripController extends Controller
 
         return DB::transaction(function () use ($driver, $validated) {
             User::whereKey($driver->id)->lockForUpdate()->firstOrFail();
+            $assignments = CoordinatorAssignment::where('driver_id', $driver->id)->get(['vehicle_id']);
+            abort_if($assignments->isEmpty(), 403, 'Only campus-assigned drivers can request a Trip Ticket.');
+            $authorized = $assignments->pluck('vehicle_id')->filter()->map(fn ($id) => (int) $id)->unique()->values();
+            abort_if(isset($validated['vehicle_id']) && !$authorized->containsStrict((int) $validated['vehicle_id']),
+                403, 'This vehicle is not authorized for your campus assignment.');
+            $vehicleId = isset($validated['vehicle_id']) ? (int) $validated['vehicle_id']
+                : ($authorized->count() === 1 ? $authorized->first() : null);
+            abort_unless($vehicleId, 422, 'Select a vehicle authorized by your campus assignment.');
             $pending = Trip::where('driver_id', $driver->id)->where('status', 'pending')->orderBy('id')->first();
             if ($pending) {
                 abort(422, "Trip #{$pending->id} to {$pending->destination} is still pending. Wait for the admin decision before sending another request.");
             }
             $this->ensureDriverScheduleAvailable($driver->id, $validated['scheduled_departure'], $validated['return_scheduled_departure'] ?? null, $validated['scheduled_end_at'] ?? null);
-            $assignment = CoordinatorAssignment::with('vehicle')
-                ->where('driver_id', $driver->id)
-                ->first();
-
-            $vehicleId = $assignment?->vehicle_id;
 
             $destination = trim($validated['destination']);
             $pin = DB::table('saved_destinations')->where('name', $destination)->first();
@@ -340,7 +344,14 @@ class TripController extends Controller
         $scheduledDepartureForStorage = $scheduledDeparture ?: now()->toDateTimeString();
 
         return DB::transaction(function () use ($request, $validated, $origin, $destination, $purpose, $scheduledDeparture, $scheduledDepartureForStorage) {
-            User::whereKey($validated['driver_id'])->lockForUpdate()->firstOrFail();
+            $driver = User::whereKey($validated['driver_id'])->lockForUpdate()->firstOrFail();
+            $vehicle = Vehicle::whereKey($validated['vehicle_id'])->lockForUpdate()->firstOrFail();
+            abort_unless($driver->role === 'driver'
+                && !CoordinatorAssignment::where('driver_id', $driver->id)->exists(),
+                422, 'Select an eligible regular Motorpool driver.');
+            abort_unless($vehicle->status === 'active', 422, 'Select an active Motorpool vehicle.');
+            abort_if(CoordinatorAssignment::where('vehicle_id', $vehicle->id)->exists(),
+                422, 'Campus-assigned vehicles cannot be used for a direct Trip Ticket.');
             if ($scheduledDeparture) {
                 $driverConflict = $this->hasResourceConflict('driver_id', (int) $validated['driver_id'], $scheduledDeparture);
                 $vehicleConflict = $this->hasResourceConflict('vehicle_id', (int) $validated['vehicle_id'], $scheduledDeparture);
@@ -440,7 +451,7 @@ class TripController extends Controller
             ->all();
 
         $vehicles = Vehicle::query()
-            ->whereNotNull('id')
+            ->where('status', 'active')
             ->when($assignedVehicleIds !== [], function ($query) use ($assignedVehicleIds) {
                 $query->whereNotIn('id', $assignedVehicleIds);
             })
@@ -544,7 +555,7 @@ class TripController extends Controller
             $location = $this->validateLocation($request);
             $this->ensureMovements($trip);
             $movement = $trip->movements()->where('movement_no', 1)->firstOrFail();
-            $now = now();
+            $now = $request->attributes->get('validated_offline_action_time', now());
 
             $active = Trip::where('driver_id', $trip->driver_id)->where('status', 'active')->whereKeyNot($trip->id)->first();
             if ($active) {
@@ -619,7 +630,7 @@ class TripController extends Controller
             abort_unless($movement->status === 'active', 422, 'The outbound trip is not active.');
 
             $movement->update([
-                'actual_arrival_at' => now(),
+                'actual_arrival_at' => $request->attributes->get('validated_offline_action_time', now()),
                 'arrival_latitude' => $location['latitude'] ?? null,
                 'arrival_longitude' => $location['longitude'] ?? null,
                 'status' => 'completed',
@@ -648,7 +659,7 @@ class TripController extends Controller
             abort_unless($outbound->status === 'completed' && $return->status === 'scheduled', 422, 'The return trip is not ready to start.');
 
             $return->update([
-                'actual_departure_at' => now(),
+                'actual_departure_at' => $request->attributes->get('validated_offline_action_time', now()),
                 'departure_latitude' => $location['latitude'] ?? null,
                 'departure_longitude' => $location['longitude'] ?? null,
                 'status' => 'active',
@@ -676,7 +687,7 @@ class TripController extends Controller
             abort_unless($return->status === 'active', 422, 'The return trip is not active.');
 
             $return->update([
-                'actual_arrival_at' => now(),
+                'actual_arrival_at' => $request->attributes->get('validated_offline_action_time', now()),
                 'arrival_latitude' => $location['latitude'] ?? null,
                 'arrival_longitude' => $location['longitude'] ?? null,
                 'status' => 'completed',

@@ -335,12 +335,6 @@ class TripStatusFlowTest extends TestCase
         $admin = User::factory()->create(['role' => 'admin']);
         $driver = User::factory()->create(['role' => 'driver']);
         $vehicle = Vehicle::create(['name' => 'Van 1', 'plate_no' => 'ABC-1234', 'status' => 'active']);
-        $assignment = CoordinatorAssignment::create([
-            'campus_name' => 'Main Campus',
-            'coordinator_name' => 'Coordinator',
-            'driver_id' => $driver->id,
-            'vehicle_id' => $vehicle->id,
-        ]);
 
         $scheduled = now()->addDays(2)->setTime(9, 0, 0);
 
@@ -421,12 +415,6 @@ class TripStatusFlowTest extends TestCase
         $driver = User::factory()->create(['role' => 'driver']);
         $vehicle = Vehicle::create(['name' => 'Van 1', 'plate_no' => 'ABC-1234', 'status' => 'active']);
 
-        CoordinatorAssignment::create([
-            'campus_name' => 'Main Campus',
-            'coordinator_name' => 'Coordinator',
-            'driver_id' => $driver->id,
-            'vehicle_id' => $vehicle->id,
-        ]);
 
         Sanctum::actingAs($admin, ['*']);
 

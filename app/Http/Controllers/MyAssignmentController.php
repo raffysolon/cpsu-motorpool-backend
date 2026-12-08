@@ -9,14 +9,18 @@ class MyAssignmentController extends Controller
 {
     public function show(Request $request)
     {
-        $assignment = CoordinatorAssignment::with('vehicle')
+        $assignments = CoordinatorAssignment::with('vehicle')
             ->where('driver_id', $request->user()->id)
-            ->first();
+            ->orderBy('id')->get();
+        $assignment = $assignments->first();
 
         if (!$assignment) {
             return response()->json(['message' => 'No assignment found'], 404);
         }
 
-        return response()->json($assignment);
+        return response()->json([
+            ...$assignment->toArray(),
+            'authorized_vehicles' => $assignments->pluck('vehicle')->filter()->unique('id')->values(),
+        ]);
     }
 }

@@ -16,12 +16,24 @@ class SavedDestinationTest extends TestCase
         $url = '/api/saved-destinations';
         Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
         $this->postJson($url, ['name' => 'CPSU San Carlos', 'latitude' => 10.5, 'longitude' => 123.4])->assertCreated();
-        Sanctum::actingAs(User::factory()->create(['role' => 'driver']));
+        $driver = User::factory()->create(['role' => 'driver']);
+        $vehicle = \App\Models\Vehicle::create(['name' => 'Campus van', 'plate_no' => 'PIN-01', 'status' => 'active']);
+        \App\Models\CoordinatorAssignment::create([
+            'campus_name' => 'Campus', 'coordinator_name' => 'Coordinator', 'driver_id' => $driver->id,
+            'vehicle_id' => $vehicle->id,
+        ]);
+        Sanctum::actingAs($driver);
         $this->getJson($url)->assertOk()->assertJsonPath('0.name', 'CPSU San Carlos');
         $details = ['origin' => 'Office', 'purpose' => 'Training', 'scheduled_departure' => now()->addDay()->toDateString()];
         $this->postJson('/api/trips', $details + ['destination' => 'cpsu san carlos'])->assertCreated();
         $this->assertDatabaseHas('trips', ['destination' => 'CPSU San Carlos', 'destination_latitude' => 10.5, 'destination_longitude' => 123.4]);
-        Sanctum::actingAs(User::factory()->create(['role' => 'driver']));
+        $driver = User::factory()->create(['role' => 'driver']);
+        $vehicle = \App\Models\Vehicle::create(['name' => 'Campus van', 'plate_no' => 'PIN-02', 'status' => 'active']);
+        \App\Models\CoordinatorAssignment::create([
+            'campus_name' => 'Campus', 'coordinator_name' => 'Coordinator', 'driver_id' => $driver->id,
+            'vehicle_id' => $vehicle->id,
+        ]);
+        Sanctum::actingAs($driver);
         $this->postJson('/api/trips', $details + ['destination' => 'Custom place'])->assertCreated();
         $this->assertDatabaseHas('trips', ['destination' => 'Custom place', 'destination_latitude' => null, 'destination_longitude' => null]);
     }

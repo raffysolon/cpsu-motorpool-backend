@@ -50,6 +50,11 @@ $this->assertTrue(password_verify('CurrentPass123', $user->fresh()->password));
     {
         $admin = User::factory()->create(['name' => 'Admin One', 'role' => 'admin']);
         $driver = User::factory()->create(['name' => 'Driver One', 'role' => 'driver']);
+        $vehicle = \App\Models\Vehicle::create(['name' => 'Campus van', 'plate_no' => 'CAMPUS-01', 'status' => 'active']);
+        \App\Models\CoordinatorAssignment::create([
+            'campus_name' => 'Campus', 'coordinator_name' => 'Coordinator', 'driver_id' => $driver->id,
+            'vehicle_id' => $vehicle->id,
+        ]);
 
         Sanctum::actingAs($driver, ['*']);
 
@@ -180,4 +185,71 @@ $this->assertTrue(password_verify('CurrentPass123', $user->fresh()->password));
             ->assertOk()
             ->assertJsonPath('count', 1);
     }
+    public function test_driver_inbox_creates_due_departure_reminders_once_and_only_for_that_driver(): void
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-05 09:00:00', config('app.timezone')));
+        $driver = User::factory()->create(['role' => 'driver']);
+        $otherDriver = User::factory()->create(['role' => 'driver']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        foreach ([$driver, $otherDriver] as $user) {
+            Trip::create([
+                'driver_id' => $user->id, 'origin' => 'Office', 'destination' => 'City Hall',
+                'purpose' => 'Notification test', 'scheduled_departure' => now()->addMinutes(4),
+                'status' => 'approved',
+            ]);
+        }
+
+        Sanctum::actingAs($driver);
+        $this->getJson('/api/notifications')->assertOk()->assertJsonCount(1)
+            ->assertJsonPath('0.user_id', $driver->id);
+        $this->getJson('/api/notifications/unread-count')->assertOk()->assertJsonPath('count', 1);
+        $this->travel(10)->minutes();
+        $this->getJson('/api/notifications')->assertOk()->assertJsonCount(2);
+        $this->getJson('/api/notifications')->assertOk()->assertJsonCount(2);
+        $this->assertDatabaseMissing('notifications', ['user_id' => $otherDriver->id]);
+        $this->assertDatabaseMissing('notifications', ['user_id' => $admin->id]);
+    }
+
+    public function test_approval_and_tracker_transitions_reach_only_the_assigned_driver_inbox(): void
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-05 09:00:00', config('app.timezone')));
+        $admin = User::factory()->create(['role' => 'admin']);
+        $driver = User::factory()->create(['role' => 'driver']);
+        $other = User::factory()->create(['role' => 'driver']);
+        $vehicle = Vehicle::create(['name' => 'Van', 'plate_no' => 'NOTICE-2', 'status' => 'active']);
+        $trip = Trip::create([
+            'driver_id' => $driver->id, 'vehicle_id' => $vehicle->id, 'origin' => 'Office',
+            'destination' => 'City Hall', 'purpose' => 'Test', 'scheduled_departure' => now()->addMinutes(7),
+            'status' => 'pending',
+        ]);
+        Sanctum::actingAs($admin);
+        $this->putJson("/api/trips/{$trip->id}/approve")->assertOk();
+        $tracker = \App\Models\Device::create([
+            'device_id' => 'TEST-OUTAGE', 'vehicle_id' => $vehicle->id, 'vehicle_plate' => 'NOTICE-2',
+        ]);
+        $tracker->forceFill([
+            'last_heartbeat_at' => now('UTC')->subMinutes(3)->toDateTimeString(),
+            'last_heartbeat_received_at' => now('UTC')->subMinutes(3)->toDateTimeString(),
+        ])->save();
+        $monitor = app(\App\Services\TrackerHeartbeatTransitions::class);
+        $monitor->observe($tracker);
+        $monitor->observe($tracker);
+        $tracker->forceFill([
+            'last_heartbeat_at' => now('UTC')->toDateTimeString(),
+            'last_heartbeat_received_at' => now('UTC')->toDateTimeString(),
+        ])->save();
+        $monitor->observe($tracker);
+        $monitor->observe($tracker);
+
+        Sanctum::actingAs($driver);
+        $this->getJson('/api/notifications')->assertOk()
+            ->assertJsonFragment(['message' => 'Your trip request to City Hall has been approved'])
+            ->assertJsonFragment(['message' => 'Tracker TEST-OUTAGE is unreachable. No recent heartbeat was received.'])
+            ->assertJsonFragment(['message' => 'Tracker TEST-OUTAGE is online again. A fresh heartbeat was accepted.']);
+        $this->assertSame(2, Notification::where('user_id', $driver->id)
+            ->where('event_key', 'like', 'heartbeat:%')->count());
+        Sanctum::actingAs($other);
+        $this->getJson('/api/notifications')->assertOk()->assertJsonCount(0);
+    }
+
 }

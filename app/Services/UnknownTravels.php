@@ -32,6 +32,16 @@ class UnknownTravels
             ->whereBetween('t.scheduled_departure', [$date->copy()->subDay(), $nextDate->copy()->addDay()])
             ->get(['t.id', 'a.occurred_at', 't.scheduled_departure', 'm.actual_departure_at']);
 
+        $approvals->each(function ($approval) {
+            $approval->scheduled = Carbon::parse($approval->scheduled_departure, config('app.timezone'));
+            $approval->window_end = $approval->scheduled->copy()
+                ->addMinutes(config('tracking.pretrip_grace_after_minutes'))->min($approval->scheduled->copy()->endOfDay());
+            if ($approval->actual_departure_at) {
+                $approval->window_end = $approval->window_end->min(
+                    Carbon::parse($approval->actual_departure_at, config('app.timezone'))
+                );
+            }
+        });
         $journeys = [];
         $run = [];
         $classification = null;
@@ -69,16 +79,14 @@ class UnknownTravels
                 $previous = null;
                 continue;
             }
-            $candidates = $approvals->filter(function ($approval) use ($point) {
-                $scheduled = Carbon::parse($approval->scheduled_departure, config('app.timezone'));
-                $windowStart = $scheduled->copy()->subMinutes(config('tracking.departure_warning_before_minutes'));
-                $windowEnd = $approval->actual_departure_at
-                    ? Carbon::parse($approval->actual_departure_at, config('app.timezone'))
-                    : $scheduled->copy()->addMinutes(TripDepartureMonitor::GRACE_MINUTES);
-                return $point->recorded_at->gte($windowStart)
-                    && $point->recorded_at->gte(Carbon::parse($approval->occurred_at, 'UTC'))
-                    && $point->recorded_at->lt($windowEnd);
-            })->pluck('id')->unique();
+            $windows = $approvals->filter(fn ($approval) => $point->recorded_at->gte(
+                $approval->scheduled->copy()->subMinutes(config('tracking.departure_warning_before_minutes'))
+            ) && $point->recorded_at->lt($approval->window_end));
+            $upcoming = $windows->filter(fn ($approval) => $point->recorded_at->lt($approval->scheduled));
+            // Do not carry an earlier trip's grace period into a later departure window.
+            $candidates = ($upcoming->isNotEmpty() ? $upcoming : $windows)->filter(
+                fn ($approval) => $point->recorded_at->gte(Carbon::parse($approval->occurred_at, 'UTC'))
+            )->pluck('id')->unique();
             $nextClassification = $candidates->count() === 1 ? (int) $candidates->first() : null;
             if ($previous && $nextClassification !== $classification) {
                 $flush();
