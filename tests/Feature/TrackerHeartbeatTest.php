@@ -330,7 +330,18 @@ class TrackerHeartbeatTest extends TestCase
             ->assertJsonPath('data.0.is_online', false)
             ->assertJsonPath('data.0.last_seen', null)
             ->assertJsonPath('data.0.last_heartbeat_at', null)
+            ->assertJsonPath('data.0.assigned_driver_name', null)
             ->assertJsonMissingPath('data.0.tracker_key_hash');
+
+        $driver = User::factory()->create(['name' => 'Fixture Assigned Driver', 'role' => 'driver']);
+        \App\Models\CoordinatorAssignment::create([
+            'campus_name' => 'San Carlos',
+            'coordinator_name' => 'Fixture Coordinator',
+            'vehicle_id' => Device::firstOrFail()->vehicle_id,
+            'driver_id' => $driver->id,
+        ]);
+        $this->getJson('/api/devices')->assertOk()
+            ->assertJsonPath('data.0.assigned_driver_name', 'Fixture Assigned Driver');
     }
 
     public function test_monitor_expires_only_stale_devices_and_fresh_heartbeat_restores_online(): void

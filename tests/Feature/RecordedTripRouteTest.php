@@ -27,6 +27,8 @@ class RecordedTripRouteTest extends TestCase
             'status' => 'completed', 'scheduled_departure' => '2026-11-28 08:00:00',
         ]);
         $url = "/api/trips/{$trip->id}/recorded-route";
+        $driverUrl = "/api/my-trips/{$trip->id}/recorded-route";
+        $this->getJson($driverUrl)->assertUnauthorized();
         $this->getJson($url)->assertUnauthorized();
         Sanctum::actingAs($driver);
         $this->getJson($url)->assertForbidden();
@@ -61,7 +63,7 @@ class RecordedTripRouteTest extends TestCase
             ]);
         }
 
-        $this->getJson($url)->assertOk()
+        $adminRoute = $this->getJson($url)->assertOk()
             ->assertJsonCount(2, 'legs')
             ->assertJsonCount(2, 'legs.0.points')
             ->assertJsonPath('legs.0.points.0.latitude', 10.2)
@@ -69,5 +71,13 @@ class RecordedTripRouteTest extends TestCase
             ->assertJsonPath('legs.1.movement_no', 2)
             ->assertJsonCount(1, 'legs.1.points')
             ->assertJsonPath('legs.1.points.0.latitude', 10.6);
+
+        $this->getJson($driverUrl)->assertNotFound();
+        Sanctum::actingAs(User::factory()->create(['role' => 'driver']));
+        $this->getJson($driverUrl)->assertNotFound();
+        Sanctum::actingAs($driver);
+        $this->getJson($driverUrl)->assertOk()->assertExactJson($adminRoute->json());
+        $trip->update(['status' => 'active']);
+        $this->getJson($driverUrl)->assertNotFound();
     }
 }

@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use App\Models\User;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Hash;
+use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
 class AuthController extends Controller
 {
@@ -52,7 +53,14 @@ class AuthController extends Controller
         )) {
             return response()->json(['message' => 'Password reset email is unavailable for this account while email testing mode is enabled.'], 503);
         }
-        $status = Password::sendResetLink(['email' => $user->email]);
+        try {
+            $status = Password::sendResetLink(['email' => $user->email]);
+        } catch (TransportExceptionInterface $exception) {
+            report($exception);
+            return response()->json([
+                'message' => 'The email service could not send your reset link. Please try again later.',
+            ], 503);
+        }
         if ($status === Password::RESET_THROTTLED) {
             $retry = (int) config('auth.passwords.users.throttle', 60);
             return response()->json(['message' => 'Please wait before requesting another email.'], 429, ['Retry-After' => (string) $retry]);

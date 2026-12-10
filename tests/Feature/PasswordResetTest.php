@@ -245,6 +245,25 @@ class PasswordResetTest extends TestCase
         $this->travelBack();
     }
 
+    public function test_settings_reports_email_delivery_failure(): void
+    {
+        config([
+            'mail.default' => 'brevo',
+            'mail.mailers.brevo.key' => 'test-key',
+            'mail.from.address' => 'sender@example.com',
+            'auth.password_reset_testing.enabled' => false,
+        ]);
+        \Illuminate\Support\Facades\Mail::purge('brevo');
+        \Illuminate\Support\Facades\Http::fake(['api.brevo.com/*' => \Illuminate\Support\Facades\Http::response([], 503)]);
+        $user = $this->createUser('driver@example.com', 'driver');
+        \Laravel\Sanctum\Sanctum::actingAs($user);
+
+        $this->putJson('/api/change-password', ['current_password' => 'Existing-password-123!'])
+            ->assertStatus(503)
+            ->assertJsonPath('message', 'The email service could not send your reset link. Please try again later.');
+        \Illuminate\Support\Facades\Http::assertSentCount(1);
+    }
+
     private function createUser(string $email, string $role): User
     {
         return User::create([

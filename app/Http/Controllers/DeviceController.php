@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\CoordinatorAssignment;
 use App\Models\Device;
 use App\Models\Vehicle;
 use Illuminate\Http\Request;
@@ -41,9 +42,17 @@ class DeviceController extends Controller
 
         $devices = $query->orderByDesc('registered_at')->paginate(20);
 
-        // Transform to include vehicle_name
-        $devices->getCollection()->transform(function ($device) {
-            $device->vehicle_name = $device->vehicle ? $device->vehicle->name : null;
+        $assignments = CoordinatorAssignment::with('driver:id,name')
+            ->whereIn('vehicle_id', $devices->getCollection()->pluck('vehicle_id')->filter()->unique())
+            ->whereNotNull('driver_id')
+            ->orderBy('id')
+            ->get(['vehicle_id', 'driver_id'])
+            ->groupBy('vehicle_id');
+
+        $devices->getCollection()->transform(function ($device) use ($assignments) {
+            $device->vehicle_name = $device->vehicle?->name;
+            $names = $assignments->get($device->vehicle_id)?->pluck('driver.name')->filter()->unique()->implode(', ');
+            $device->assigned_driver_name = $names ?: null;
             return $device;
         });
 

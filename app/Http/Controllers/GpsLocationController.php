@@ -267,7 +267,7 @@ class GpsLocationController extends Controller
             ], 404);
         }
 
-        $trip = Trip::with('movements')
+        $trip = Trip::with(['movements', 'driver:id,name'])
             ->where('vehicle_id', $vehicle_id)
             ->whereIn('status', ['approved', 'scheduled', 'active'])
             ->orderByRaw("CASE WHEN status = 'active' THEN 0 ELSE 1 END")
@@ -282,10 +282,14 @@ class GpsLocationController extends Controller
             $scheduled = $movement?->scheduled_departure
                 ?? Carbon::parse($trip->scheduled_departure);
 
+            $activeMovement = $trip->movements->firstWhere('status', 'active');
             $context = [
                 'id' => $trip->id,
+                'driver_name' => $trip->driver?->name,
+                'origin' => $activeMovement?->origin ?? $trip->origin,
                 'destination' => $trip->destination,
-                'active_movement_no' => $trip->movements->firstWhere('status', 'active')?->movement_no,
+                'movement_destination' => $activeMovement?->destination ?? $trip->destination,
+                'active_movement_no' => $activeMovement?->movement_no,
                 'status' => $trip->effective_status,
                 'scheduled_departure' => $scheduled->toISOString(),
                 'actual_departure_at' => $movement?->actual_departure_at?->toISOString(),
@@ -320,6 +324,7 @@ class GpsLocationController extends Controller
     {
         $filters = $request->validate([
             'summary' => 'sometimes|boolean',
+            'upload_source' => 'sometimes|in:live_lte,recovered_lte,recovered_lora',
             'vehicle_id' => 'sometimes|integer|min:1',
             'device_registry_id' => 'sometimes|integer|min:1',
         ]);
@@ -334,15 +339,25 @@ class GpsLocationController extends Controller
         if (isset($filters['device_registry_id'])) {
             $query->where('device_registry_id', $filters['device_registry_id']);
         }
+        if (isset($filters['upload_source'])) {
+            $query->where('upload_source', $filters['upload_source']);
+        }
         if ($request->boolean('summary')) {
             $ranked = DB::table('gps_locations')->select('id')->selectRaw(
                 'ROW_NUMBER() OVER (PARTITION BY device_registry_id, CASE WHEN device_registry_id IS NULL THEN vehicle_id END ORDER BY COALESCE(received_at, created_at, recorded_at) DESC, id DESC) AS upload_rank'
             );
+            if (isset($filters['upload_source'])) {
+                $ranked->where('upload_source', $filters['upload_source']);
+            }
             $query->whereIn('id', DB::query()->fromSub($ranked, 'uploads')->select('id')->where('upload_rank', 1));
         }
         $query->orderByRaw('COALESCE(received_at, created_at, recorded_at) DESC')->orderByDesc('id');
         if (!$request->boolean('summary')) {
             return response()->json($query->paginate(50));
+        }
+
+        if (isset($filters['upload_source'])) {
+            return response()->json(['data' => $query->get(), 'transfers' => []]);
         }
 
         $transfers = DB::table('gateway_sync_statuses')->get()->map(function ($status) {
@@ -439,6 +454,19 @@ class GpsLocationController extends Controller
         $speed = $meters / $previous->recorded_at->diffInSeconds($recordedAt);
         // Stationary readings and implausible GPS jumps use the router estimate.
         return $speed >= 5 / 3.6 && $speed <= 120 / 3.6 ? $speed : null;
+    }
+
+    public function driverRecordedRoute(Request $request, Trip $trip)
+    {
+        $driver = $request->user();
+        abort_unless(
+            $driver?->role === 'driver'
+                && (int) $trip->driver_id === (int) $driver->id
+                && $trip->status === 'completed',
+            404
+        );
+
+        return $this->recordedRoute($trip);
     }
 
     public function recordedRoute(Trip $trip)

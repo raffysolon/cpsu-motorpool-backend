@@ -102,6 +102,26 @@ class Cp4GatewayIntegrationTest extends TestCase
         $this->assertSame($created->json('location.id'), $duplicate->json('location.id'));
     }
 
+    public function test_lora_upload_remains_visible_after_a_newer_lte_upload_without_a_session(): void
+    {
+        $device = $this->register('VEHICLE-01');
+        $trackerKey = str_repeat('b', 64);
+        $device->forceFill(['tracker_key_hash' => hash('sha256', $trackerKey)])->save();
+        $this->gateway($this->payload())->assertCreated();
+        $this->travel(2)->minutes();
+        $this->postJson('/api/gps/location', array_replace($this->payload(sequence: 124), [
+            'upload_source' => 'recovered_lte',
+        ]), ['X-Tracker-Key' => $trackerKey])->assertCreated();
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+        $this->getJson('/api/gps/sync-sessions')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/gps/sync-logs?summary=1')->assertOk()
+            ->assertJsonPath('data.0.upload_source', 'recovered_lte');
+        $this->getJson('/api/gps/sync-logs?summary=1&upload_source=recovered_lora')->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.record_id', 'VEHICLE-01-123');
+    }
+
     public function test_gateway_verifies_a_matching_record_uploaded_with_an_individual_lte_key(): void
     {
         $device = $this->register('VEHICLE-01');

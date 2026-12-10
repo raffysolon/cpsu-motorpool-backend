@@ -233,6 +233,7 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     // My Assignment (Driver/Coordinator can view their own)
     Route::get('/my-trips/offline-snapshot', [\App\Http\Controllers\DriverOfflineController::class, 'snapshot']);
     Route::post('/my-trips/{trip}/offline-actions', [\App\Http\Controllers\DriverOfflineController::class, 'submit'])->whereNumber('trip');
+    Route::get('/my-trips/{trip}/recorded-route', [GpsLocationController::class, 'driverRecordedRoute'])->whereNumber('trip');
     Route::get('/my-trips/{trip}/tracking', [\App\Http\Controllers\GpsSyncSessionController::class, 'driverTracking'])->whereNumber('trip');
     Route::get('/my-assignment', [MyAssignmentController::class, 'show']);
 
