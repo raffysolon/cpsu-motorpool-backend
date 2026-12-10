@@ -48,6 +48,12 @@ return new class extends Migration
             $table->unique(['session_id', 'event_uuid']);
             $table->index(['session_id', 'id']);
         });
+
+        if (Schema::getConnection()->getDriverName() === 'pgsql') {
+            Schema::getConnection()->statement('ALTER TABLE gps_sync_sessions ENABLE ROW LEVEL SECURITY');
+            Schema::getConnection()->statement('ALTER TABLE gps_sync_members ENABLE ROW LEVEL SECURITY');
+            Schema::getConnection()->statement('ALTER TABLE gps_sync_events ENABLE ROW LEVEL SECURITY');
+        }
     }
 
     public function down(): void

@@ -21,6 +21,10 @@ return new class extends Migration
             $table->unique(['driver_id', 'action_id']);
             $table->unique(['trip_id', 'sequence']);
         });
+
+        if (Schema::getConnection()->getDriverName() === 'pgsql') {
+            Schema::getConnection()->statement('ALTER TABLE driver_action_receipts ENABLE ROW LEVEL SECURITY');
+        }
     }
 
     public function down(): void

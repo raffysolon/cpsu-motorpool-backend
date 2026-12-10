@@ -28,6 +28,11 @@ return new class extends Migration
             $table->timestamp('reviewed_at');
             $table->unique(['event_id', 'review_id']);
         });
+
+        if (Schema::getConnection()->getDriverName() === 'pgsql') {
+            Schema::getConnection()->statement('ALTER TABLE unknown_travel_anchors ENABLE ROW LEVEL SECURITY');
+            Schema::getConnection()->statement('ALTER TABLE gps_sync_conflict_reviews ENABLE ROW LEVEL SECURITY');
+        }
     }
 
     public function down(): void
