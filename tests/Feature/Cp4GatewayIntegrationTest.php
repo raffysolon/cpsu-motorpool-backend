@@ -143,6 +143,34 @@ class Cp4GatewayIntegrationTest extends TestCase
         $this->assertDatabaseCount('gps_locations', 1);
     }
 
+    public function test_ambiguous_recovery_is_reviewable_without_storing_or_reassigning_gps(): void
+    {
+        $device = $this->register('VEHICLE-01');
+        $originalVehicleId = $device->vehicle_id;
+        $this->assertGatewayConfirmation($this->gateway($this->payload()), $device, 201);
+        $replacement = Vehicle::create(['name' => 'new', 'plate_no' => 'NEW', 'status' => 'active']);
+        // Reproduce history from before application-level reassignment was blocked.
+        $device->update(['vehicle_id' => $replacement->id]);
+
+        $payload = $this->payload(sequence: 124);
+        $this->gateway($payload)->assertConflict()->assertJsonMissingPath('acknowledged_record_id');
+        $session = '550e8400-e29b-41d4-a716-446655440000';
+        $this->postJson('/api/gps/sync-sessions', [
+            'device_id' => $device->device_id, 'session_id' => $session, 'sequences' => [124],
+        ], ['X-Gateway-Key' => 'cp4-test-gateway'])->assertCreated();
+        $this->gateway($payload + ['session_id' => $session])->assertConflict()
+            ->assertJsonMissingPath('acknowledged_record_id');
+
+        $this->assertDatabaseMissing('gps_locations', ['record_id' => $payload['record_id']]);
+        $this->assertDatabaseHas('gps_sync_sessions', [
+            'id' => $session, 'status' => 'needs_review', 'acknowledged' => 0,
+        ]);
+        $event = DB::table('gps_sync_events')->where('session_id', $session)->where('type', 'conflict')->first();
+        $this->assertSame('vehicle_attribution', json_decode($event->details, true)['conflict_reason']);
+        $this->gateway($this->payload())->assertOk()->assertJsonPath('duplicate', true)
+            ->assertJsonPath('location.vehicle_id', $originalVehicleId);
+    }
+
     public function test_storage_failure_cannot_acknowledge_the_record(): void
     {
         $this->register('VEHICLE-01');

@@ -46,12 +46,13 @@ class GpsRecovery
         ]);
     }
 
-    public function record(object $session, object $member, string $method, ?int $gpsId, string $recordId, bool $duplicate, bool $conflict, array $packet = []): void
+    public function record(object $session, object $member, string $method, ?int $gpsId, string $recordId, bool $duplicate, bool $conflict, array $packet = [], ?string $conflictReason = null): void
     {
         $this->log($session, $conflict ? 'conflict' : ($duplicate ? 'duplicate' : 'acknowledged'),
             $method, [
                 'record_id' => $recordId, 'sequence' => $member->sequence,
                 'http_status' => $conflict ? 409 : ($duplicate ? 200 : 201),
+                ...($conflictReason === null ? [] : ['conflict_reason' => $conflictReason]),
                 'packet_representation' => $packet ? 'canonical_from_validated_gps' : null,
                 'gps_packet' => $packet ?: null,
             ]);

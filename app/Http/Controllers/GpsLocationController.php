@@ -102,6 +102,7 @@ class GpsLocationController extends Controller
         $recovery = app(\App\Services\GpsRecovery::class);
         $created = false;
         $conflict = false;
+        $attributionConflict = false;
 
         $location = DB::transaction(function () use (
             $device,
@@ -113,7 +114,8 @@ class GpsLocationController extends Controller
             $request,
             $incompatibleDelivery,
             &$created,
-            &$conflict
+            &$conflict,
+            &$attributionConflict
         ) {
             $session = isset($validated['session_id']) ? $recovery->lock($validated['session_id'], $device) : null;
             $member = $session ? $recovery->member($session, $validated['device_sequence']) : null;
@@ -122,6 +124,30 @@ class GpsLocationController extends Controller
                 'upload_source', 'original_cellular_connectivity', 'original_delivery',
             ]));
             $utcNow = now('UTC')->format('Y-m-d H:i:s');
+            $source = $validated['upload_source'] ?? null;
+
+            if ($recordId !== null && in_array($source, ['recovered_lte', 'recovered_lora'], true)) {
+                // A session opened after a move is not proof of capture-time assignment.
+                $gpsVehicleConflict = GpsLocation::where('device_registry_id', $device->id)
+                    ->where('vehicle_id', '!=', $device->vehicle_id)
+                    ->exists();
+                $sessionVehicleConflict = DB::table('gps_sync_sessions')
+                    ->where('device_registry_id', $device->id)
+                    ->where('vehicle_id', '!=', $device->vehicle_id)
+                    ->exists();
+
+                if (($gpsVehicleConflict || $sessionVehicleConflict)
+                    && !GpsLocation::where('record_id', $recordId)->exists()) {
+                    abort_if($incompatibleDelivery, 422, 'Original delivery does not match upload source.');
+                    $attributionConflict = $conflict = true;
+                    if ($session) {
+                        $recovery->record($session, $member, $recovery->method($request), null,
+                            $recordId, false, true, $packet, 'vehicle_attribution');
+                    }
+
+                    return null;
+                }
+            }
 
             if ($recordId !== null) {
 
@@ -211,8 +237,6 @@ class GpsLocationController extends Controller
 
             // Recovered records and duplicate uploads must not
             // incorrectly indicate current tracker connectivity.
-            $source = $validated['upload_source'] ?? null;
-
             if (
                 !$conflict &&
                 $created &&
@@ -234,7 +258,9 @@ class GpsLocationController extends Controller
 
         if ($conflict) {
             return response()->json([
-                'message' => 'Record ID or device sequence already exists with conflicting GPS data.',
+                'message' => $attributionConflict
+                    ? 'Recovered GPS requires review because the tracker has conflicting vehicle history.'
+                    : 'Record ID or device sequence already exists with conflicting GPS data.',
             ], 409);
         }
 
@@ -387,12 +413,18 @@ class GpsLocationController extends Controller
             return response()->json(['status' => 'gps_missing']);
         }
         $recordedAt = $gps->recorded_at;
+        $gpsBasis = [
+            'gps_location_id' => (int) $gps->id,
+            'gps_vehicle_id' => (int) $gps->vehicle_id,
+            'gps_upload_source' => $gps->upload_source,
+            'gps_recorded_at' => $recordedAt->toISOString(),
+        ];
         $age = $recordedAt->diffInSeconds(now(), false);
         if ($age < -5 || $age > 60) {
-            return response()->json([
-                'status' => 'gps_stale',
-                'gps_recorded_at' => $recordedAt->toISOString(),
-            ]);
+            return response()->json(['status' => 'gps_stale', ...$gpsBasis]);
+        }
+        if ($gps->upload_source !== 'live_lte') {
+            return response()->json(['status' => 'gps_not_live', ...$gpsBasis]);
         }
 
         $router = config('services.osrm.url');
@@ -429,11 +461,15 @@ class GpsLocationController extends Controller
         $speed = $route['meters'] !== null ? $this->recentSpeedMetersPerSecond($gps) : null;
         $duration = $speed === null ? $route['seconds'] : (int) ceil($route['meters'] / $speed);
 
+        if ($recordedAt->diffInSeconds(now(), false) > 60) {
+            return response()->json(['status' => 'gps_stale', ...$gpsBasis]);
+        }
+
         return response()->json([
             'status' => 'available',
             'speed_kph' => $speed === null ? null : round($speed * 3.6, 1),
             'arrival_at' => $recordedAt->copy()->addSeconds($duration)->toISOString(),
-            'gps_recorded_at' => $recordedAt->toISOString(),
+            ...$gpsBasis,
         ]);
     }
 
@@ -444,6 +480,7 @@ class GpsLocationController extends Controller
         $previous = GpsLocation::query()
             ->where('vehicle_id', $latest->vehicle_id)
             ->where('device_registry_id', $latest->device_registry_id)
+            ->where('upload_source', 'live_lte')
             ->whereBetween('recorded_at', [$recordedAt->copy()->subMinute(), $recordedAt->copy()->subSeconds(15)])
             ->orderBy('recorded_at')->orderBy('id')->first();
         if (!$previous) {

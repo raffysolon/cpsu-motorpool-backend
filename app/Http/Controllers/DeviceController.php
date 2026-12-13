@@ -6,6 +6,7 @@ use App\Models\CoordinatorAssignment;
 use App\Models\Device;
 use App\Models\Vehicle;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
 class DeviceController extends Controller
@@ -74,18 +75,20 @@ class DeviceController extends Controller
         }
 
         $validated = $validator->validated();
-        $vehicle = Vehicle::findOrFail($validated['vehicle_id']);
+        $device = DB::transaction(function () use ($validated) {
+            // Vehicle deletion uses the same lock before checking for trackers.
+            $vehicle = Vehicle::whereKey($validated['vehicle_id'])->lockForUpdate()->firstOrFail();
+            $device = Device::create([
+                'device_id' => $validated['device_id'],
+                'vehicle_id' => $vehicle->id,
+                'vehicle_plate' => $vehicle->plate_no,
+                'registered_at' => now(),
+                'is_online' => false,
+            ]);
+            $device->vehicle_name = $vehicle->name;
 
-        $device = Device::create([
-            'device_id' => $validated['device_id'],
-            'vehicle_id' => $vehicle->id,
-            'vehicle_plate' => $vehicle->plate_no,
-            'registered_at' => now(),
-            'is_online' => false,
-        ]);
-
-        // Add vehicle_name for response
-        $device->vehicle_name = $vehicle->name;
+            return $device;
+        });
 
         return response()->json([
             'message' => 'Device registered successfully',
@@ -113,8 +116,13 @@ class DeviceController extends Controller
         ]);
 
         if (array_key_exists('vehicle_id', $validated)) {
-            $vehicle = Vehicle::findOrFail($validated['vehicle_id']);
-            $device->vehicle_id = $vehicle->id;
+            abort_if(
+                (int) $validated['vehicle_id'] !== (int) $device->vehicle_id,
+                409,
+                'Tracker reassignment requires vehicle assignment history.'
+            );
+
+            $vehicle = Vehicle::findOrFail($device->vehicle_id);
             $device->vehicle_plate = $vehicle->plate_no;
         }
 
@@ -132,12 +140,11 @@ class DeviceController extends Controller
 
     public function destroy(string $device_id)
     {
-        $device = Device::where('device_id', $device_id)->firstOrFail();
-        $device->delete();
+        Device::where('device_id', $device_id)->firstOrFail();
 
         return response()->json([
-            'message' => 'Device deleted successfully',
-        ]);
+            'message' => 'Tracker removal is disabled to preserve its identity and delayed GPS attribution.',
+        ], 409);
     }
 
     public function byVehicle(int $vehicle_id)
