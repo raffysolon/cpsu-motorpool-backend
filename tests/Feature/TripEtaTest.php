@@ -51,11 +51,18 @@ class TripEtaTest extends TestCase
         ])->assertOk();
         $this->getJson($url)->assertOk()->assertJsonPath('status', 'gps_missing');
 
-        GpsLocation::create([
+        $fix = GpsLocation::create([
             'device_registry_id' => $device->id, 'vehicle_id' => $vehicle->id,
             'recorded_at' => '2026-11-28 00:59:50', 'latitude' => 10.1, 'longitude' => 123.2,
         ]);
+        $this->getJson($url)->assertOk()->assertJsonPath('status', 'gps_not_live');
+        Http::assertNothingSent();
+
+        $fix->update(['upload_source' => 'live_lte']);
         $this->getJson($url)->assertOk()->assertJsonPath('status', 'available')
+            ->assertJsonPath('gps_location_id', $fix->id)
+            ->assertJsonPath('gps_upload_source', 'live_lte')
+            ->assertJsonPath('gps_recorded_at', '2026-11-28T00:59:50.000000Z')
             ->assertJsonPath('arrival_at', '2026-11-28T01:14:50.000000Z');
         $this->getJson($url)->assertOk()->assertJsonPath('status', 'available');
         Http::assertSentCount(1);
@@ -64,9 +71,19 @@ class TripEtaTest extends TestCase
         GpsLocation::create([
             'device_registry_id' => $device->id, 'vehicle_id' => $vehicle->id,
             'recorded_at' => '2026-11-28 00:59:20', 'latitude' => 10.0973, 'longitude' => 123.2,
+            'upload_source' => 'live_lte',
         ]);
         $this->getJson($url)->assertOk()->assertJsonPath('speed_kph', 36)
             ->assertJsonPath('arrival_at', '2026-11-28T01:09:50.000000Z');
+
+        $recovered = GpsLocation::create([
+            'device_registry_id' => $device->id, 'vehicle_id' => $vehicle->id,
+            'recorded_at' => '2026-11-28 00:59:55', 'latitude' => 10.11, 'longitude' => 123.2,
+            'upload_source' => 'recovered_lora',
+        ]);
+        $this->getJson($url)->assertOk()->assertJsonPath('status', 'gps_not_live')
+            ->assertJsonPath('gps_location_id', $recovered->id)
+            ->assertJsonPath('gps_upload_source', 'recovered_lora');
 
         $this->travel(1)->minutes();
         $this->getJson($url)->assertOk()->assertJsonPath('status', 'gps_stale');

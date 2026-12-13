@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use App\Models\Vehicle;
 use App\Helpers\InputSanitizer;
+use App\Models\Device;
+use App\Models\GpsLocation;
+use App\Models\Vehicle;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class VehicleController extends Controller
 {
@@ -73,7 +76,20 @@ class VehicleController extends Controller
 
     public function destroy(Vehicle $vehicle)
     {
-        $vehicle->delete();
-        return response()->json(['message' => 'Vehicle deleted']);
+        return DB::transaction(function () use ($vehicle) {
+            $vehicle = Vehicle::whereKey($vehicle->id)->lockForUpdate()->firstOrFail();
+
+            abort_if(
+                Device::where('vehicle_id', $vehicle->id)->exists()
+                    || GpsLocation::where('vehicle_id', $vehicle->id)->exists()
+                    || DB::table('gps_sync_sessions')->where('vehicle_id', $vehicle->id)->exists(),
+                409,
+                'This vehicle has a tracker or GPS history and cannot be deleted.'
+            );
+
+            $vehicle->delete();
+
+            return response()->json(['message' => 'Vehicle deleted']);
+        });
     }
 }
